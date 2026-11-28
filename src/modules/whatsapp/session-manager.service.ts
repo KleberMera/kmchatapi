@@ -400,10 +400,7 @@ export class SessionManagerService implements OnModuleInit {
       throw new Error(`La sesión ${sessionId} no está conectada o no existe`);
     }
 
-    // Limpiamos el número: solo dígitos, y añadimos el sufijo @c.us
-    const digits = phone.replace(/\D/g, '');
-    if (!digits) throw new Error('Número inválido');
-    const chatId = `${digits}@c.us`;
+    const chatId = this.toChatId(phone);
 
     await client.sendMessage(chatId, message);
     this.logger.log(
@@ -427,15 +424,13 @@ export class SessionManagerService implements OnModuleInit {
       throw new Error(`La sesión ${sessionId} no está conectada o no existe`);
     }
 
-    const digits = phone.replace(/\D/g, '');
-    if (!digits) throw new Error('Número inválido');
     const media = new MessageMedia(
       video.mimetype,
       video.data,
       video.filename,
       video.filesize,
     );
-    const chatId = `${digits}@c.us`;
+    const chatId = this.toChatId(phone);
 
     await client.sendMessage(chatId, media, { caption: message });
     this.logger.log(
@@ -446,6 +441,14 @@ export class SessionManagerService implements OnModuleInit {
   private getSessionLabel(sessionId: string): string {
     const name = this.sessionNames.get(sessionId);
     return name ? `${name} [${sessionId}]` : sessionId;
+  }
+
+  private toChatId(recipient: string): string {
+    if (/^\d+@(c\.us|lid)$/.test(recipient)) return recipient;
+
+    const digits = recipient.replace(/\D/g, '');
+    if (!digits) throw new Error('Número inválido');
+    return `${digits}@c.us`;
   }
 
   // Elimina una sesión: cierra el cliente, borra la carpeta de auth y el registro en BD.

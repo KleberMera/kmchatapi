@@ -181,6 +181,60 @@ describe('BulkSenderService', () => {
     );
   });
 
+  it('sends video to the WhatsApp ID returned by number verification', async () => {
+    const batch = {
+      id: 'batch-lid',
+      status: 'PENDING',
+      runToken: null,
+      videoKey: 'video-key',
+      videoMimeType: 'video/mp4',
+      videoFileName: 'promo.mp4',
+      config: {
+        sessionIds: ['session-a'],
+        recipients: [{ phone: '593991234567' }],
+        message: 'Hello',
+        delayBetweenMessagesMs: 0,
+        batchSize: 1,
+        longPauseMs: 0,
+        verifyDelayMs: 0,
+      },
+      sent: 0,
+      failed: 0,
+      invalid: 0,
+      processed: 0,
+      currentSessionId: '',
+    } as BulkBatch;
+    const batchRepo = {
+      findOneBy: vi.fn().mockResolvedValue(batch),
+      save: vi.fn().mockResolvedValue(batch),
+    };
+    const logRepo = { save: vi.fn().mockResolvedValue(undefined) };
+    const sessionManagerMock = {
+      clients: new Map([['session-a', {}]]),
+      getSessionDetails: vi.fn().mockResolvedValue(new Map()),
+      verifyNumber: vi.fn().mockResolvedValue('123456789@lid'),
+      sendVideo: vi.fn().mockResolvedValue(undefined),
+    };
+    const mediaStorage = {
+      read: vi.fn().mockResolvedValue(Buffer.from('video')),
+    };
+    const service = new BulkSenderService(
+      batchRepo as unknown as Repository<BulkBatch>,
+      logRepo as unknown as Repository<BulkMessageLog>,
+      sessionManagerMock as unknown as SessionManagerService,
+      mediaStorage as unknown as BulkMediaStorage,
+    );
+
+    await service.processBatch(batch.id);
+
+    expect(sessionManagerMock.sendVideo).toHaveBeenCalledWith(
+      'session-a',
+      '123456789@lid',
+      'Hello',
+      expect.objectContaining({ filename: 'promo.mp4' }),
+    );
+  });
+
   it('resumes a processing batch at the persisted recipient index', async () => {
     const batch = {
       id: 'batch-resume',

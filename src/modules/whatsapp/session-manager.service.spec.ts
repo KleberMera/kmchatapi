@@ -33,6 +33,27 @@ describe('SessionManagerService', () => {
     );
   });
 
+  it('preserves a WhatsApp LID when sending a message or video', async () => {
+    const service = new SessionManagerService(
+      {} as Repository<WhatsappSession>,
+    );
+    const sendMessage = vi.fn().mockResolvedValue(undefined);
+    service['clients'].set('session-1', { sendMessage } as never);
+
+    await service.sendMessage('session-1', '123456789@lid', 'Hello');
+    await service.sendVideo('session-1', '123456789@lid', 'Caption', {
+      data: 'Y2xpcA==',
+      mimetype: 'video/mp4',
+      filename: 'promo.mp4',
+      filesize: 4,
+    });
+
+    expect(sendMessage.mock.calls.map(([chatId]) => chatId)).toEqual([
+      '123456789@lid',
+      '123456789@lid',
+    ]);
+  });
+
   it('includes the session name when logging sent messages', async () => {
     const service = new SessionManagerService(
       {} as Repository<WhatsappSession>,

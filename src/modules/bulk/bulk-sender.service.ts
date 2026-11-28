@@ -174,6 +174,7 @@ export class BulkSenderService {
       let messageSent = false;
       let attemptLogged = false;
       let attempts = 0;
+      let recipientId = phone;
 
       while (!sent && attempts < activeSessions.length) {
         if (!(await this.isRunning(batchId, runToken))) {
@@ -263,6 +264,7 @@ export class BulkSenderService {
               (currentSessionIndex + 1) % activeSessions.length;
             break;
           }
+          recipientId = numberId;
 
           if (!(await this.isRunning(batchId, runToken))) {
             if (!attemptLogged) return;
@@ -281,14 +283,14 @@ export class BulkSenderService {
           if (video) {
             await this.sessionManager.sendVideo(
               sessionId,
-              phone,
+              recipientId,
               personalizedMessage,
               video,
             );
           } else {
             await this.sessionManager.sendMessage(
               sessionId,
-              phone,
+              recipientId,
               personalizedMessage,
             );
           }
