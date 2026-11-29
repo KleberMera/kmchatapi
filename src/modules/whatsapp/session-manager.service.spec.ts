@@ -54,6 +54,58 @@ describe('SessionManagerService', () => {
     ]);
   });
 
+  it('serializes operations that use the same WhatsApp session', async () => {
+    const service = new SessionManagerService(
+      {} as Repository<WhatsappSession>,
+    );
+    let activeSends = 0;
+    let maxActiveSends = 0;
+    const sendMessage = vi.fn(async () => {
+      activeSends++;
+      maxActiveSends = Math.max(maxActiveSends, activeSends);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      activeSends--;
+    });
+    service['clients'].set('session-1', { sendMessage } as never);
+
+    await Promise.all([
+      service.sendMessage('session-1', '593999000001', 'First'),
+      service.sendVideo('session-1', '593999000002', 'Second', {
+        data: 'Y2xpcA==',
+        mimetype: 'video/mp4',
+        filename: 'promo.mp4',
+        filesize: 4,
+      }),
+    ]);
+
+    expect(maxActiveSends).toBe(1);
+  });
+
+  it('destroys managed browsers during application shutdown', async () => {
+    const service = new SessionManagerService(
+      {} as Repository<WhatsappSession>,
+    );
+    const destroy = vi.fn().mockResolvedValue(undefined);
+    const cancelInitialization = vi.fn();
+    service['managedClients'].set(
+      'session-1',
+      {
+        client: { destroy },
+        initialization: Promise.resolve(),
+        cancelInitialization,
+        authStrategy: {},
+      } as never,
+    );
+    service['clients'].set('session-1', {} as never);
+
+    await service.onModuleDestroy();
+
+    expect(cancelInitialization).toHaveBeenCalledOnce();
+    expect(destroy).toHaveBeenCalledOnce();
+    expect(service['clients'].has('session-1')).toBe(false);
+    expect(service['managedClients'].has('session-1')).toBe(false);
+  });
+
   it('includes the session name when logging sent messages', async () => {
     const service = new SessionManagerService(
       {} as Repository<WhatsappSession>,

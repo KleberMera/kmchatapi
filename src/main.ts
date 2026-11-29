@@ -35,6 +35,7 @@ process.on('unhandledRejection', (reason: unknown) => {
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
 
   // CORS abierto (ajusta en producción)
   app.enableCors({ origin: '*' });

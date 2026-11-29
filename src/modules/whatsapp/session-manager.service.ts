@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  OnModuleDestroy,
   OnModuleInit,
   NotFoundException,
 } from '@nestjs/common';
@@ -37,7 +38,7 @@ function isResourceBusy(error: unknown): boolean {
 }
 
 @Injectable()
-export class SessionManagerService implements OnModuleInit {
+export class SessionManagerService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(SessionManagerService.name);
 
   // Mapa en memoria: sessionId (de la BD) -> instancia del Client activo
@@ -45,12 +46,16 @@ export class SessionManagerService implements OnModuleInit {
 
   private managedClients = new Map<string, ManagedClient>();
 
+  private sessionOperationQueues = new Map<string, Promise<void>>();
+
   private deletedSessions = new Set<string>();
 
   private sessionNames = new Map<string, string>();
 
   // Mapa para guardar los QRs pendientes mientras el cliente no está listo
   private pendingQrs = new Map<string, string>();
+
+  private shuttingDown = false;
 
   // Inyectamos el repositorio de WhatsappSession para persistir metadatos
   constructor(
@@ -75,6 +80,34 @@ export class SessionManagerService implements OnModuleInit {
         ),
       );
     }
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.shuttingDown = true;
+    await Promise.all(this.sessionOperationQueues.values());
+
+    await Promise.all(
+      [...this.managedClients.entries()].map(
+        async ([sessionId, managedClient]) => {
+          managedClient.cancelInitialization();
+          try {
+            await managedClient.client.destroy();
+          } catch (error: unknown) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            this.logger.warn(
+              `No se pudo cerrar el navegador de ${sessionId} durante el apagado: ${message}`,
+            );
+          } finally {
+            if (this.managedClients.get(sessionId) === managedClient) {
+              this.managedClients.delete(sessionId);
+            }
+          }
+        },
+      ),
+    );
+    this.clients.clear();
+    this.pendingQrs.clear();
   }
 
   // Crea una nueva sesión de WhatsApp para un usuario.
@@ -276,7 +309,7 @@ export class SessionManagerService implements OnModuleInit {
 
         this.clients.delete(sessionId);
         this.pendingQrs.delete(sessionId);
-        if (this.deletedSessions.has(sessionId)) return;
+        if (this.shuttingDown || this.deletedSessions.has(sessionId)) return;
 
         void (async () => {
           if (reason !== 'LOGOUT') {
@@ -395,14 +428,16 @@ export class SessionManagerService implements OnModuleInit {
     phone: string,
     message: string,
   ): Promise<void> {
-    const client = this.clients.get(sessionId);
-    if (!client) {
-      throw new Error(`La sesión ${sessionId} no está conectada o no existe`);
-    }
-
     const chatId = this.toChatId(phone);
 
-    await client.sendMessage(chatId, message);
+    await this.withSessionOperation(sessionId, async () => {
+      const client = this.clients.get(sessionId);
+      if (!client) {
+        throw new Error(`La sesión ${sessionId} no está conectada o no existe`);
+      }
+
+      await client.sendMessage(chatId, message);
+    });
     this.logger.log(
       `Mensaje enviado desde ${this.getSessionLabel(sessionId)} a ${chatId}`,
     );
@@ -419,11 +454,6 @@ export class SessionManagerService implements OnModuleInit {
       filesize: number;
     },
   ): Promise<void> {
-    const client = this.clients.get(sessionId);
-    if (!client) {
-      throw new Error(`La sesión ${sessionId} no está conectada o no existe`);
-    }
-
     const media = new MessageMedia(
       video.mimetype,
       video.data,
@@ -432,7 +462,14 @@ export class SessionManagerService implements OnModuleInit {
     );
     const chatId = this.toChatId(phone);
 
-    await client.sendMessage(chatId, media, { caption: message });
+    await this.withSessionOperation(sessionId, async () => {
+      const client = this.clients.get(sessionId);
+      if (!client) {
+        throw new Error(`La sesión ${sessionId} no está conectada o no existe`);
+      }
+
+      await client.sendMessage(chatId, media, { caption: message });
+    });
     this.logger.log(
       `Video enviado desde ${this.getSessionLabel(sessionId)} a ${chatId}`,
     );
@@ -449,6 +486,34 @@ export class SessionManagerService implements OnModuleInit {
     const digits = recipient.replace(/\D/g, '');
     if (!digits) throw new Error('Número inválido');
     return `${digits}@c.us`;
+  }
+
+  private async withSessionOperation<T>(
+    sessionId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    if (this.shuttingDown) {
+      throw new Error('La aplicación está cerrando; no se aceptan operaciones');
+    }
+
+    const previous =
+      this.sessionOperationQueues.get(sessionId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queued = previous.catch(() => undefined).then(() => current);
+    this.sessionOperationQueues.set(sessionId, queued);
+
+    await previous.catch(() => undefined);
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.sessionOperationQueues.get(sessionId) === queued) {
+        this.sessionOperationQueues.delete(sessionId);
+      }
+    }
   }
 
   // Elimina una sesión: cierra el cliente, borra la carpeta de auth y el registro en BD.
@@ -531,28 +596,29 @@ export class SessionManagerService implements OnModuleInit {
   // Verifica si UN número tiene WhatsApp usando una sesión concreta.
   // Devuelve el JID (ej. '593999016890@c.us') si existe, o null si no.
   async verifyNumber(sessionId: string, phone: string): Promise<string | null> {
-    // Obtenemos el cliente activo de la sesión
-    const client = this.clients.get(sessionId);
-    if (!client) {
-      throw new Error(`La sesión ${sessionId} no está conectada`);
-    }
-
     // Limpiamos el número: solo dígitos
     const sanitized = phone.replace(/\D/g, '');
     if (!sanitized) return null;
 
-    try {
-      // getNumberId devuelve null si el número no tiene WhatsApp
-      const numberId = await client.getNumberId(sanitized);
-      if (!numberId) return null;
-      // _serialized tiene el formato correcto: '593...@c.us'
-      return numberId._serialized;
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      const stack = error instanceof Error ? error.stack : undefined;
-      this.logger.error(`Error verificando ${sanitized}: ${message}`, stack);
-      throw error;
-    }
+    return this.withSessionOperation(sessionId, async () => {
+      const client = this.clients.get(sessionId);
+      if (!client) {
+        throw new Error(`La sesión ${sessionId} no está conectada`);
+      }
+
+      try {
+        // getNumberId devuelve null si el número no tiene WhatsApp
+        const numberId = await client.getNumberId(sanitized);
+        if (!numberId) return null;
+        // _serialized tiene el formato correcto: '593...@c.us'
+        return numberId._serialized;
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        const stack = error instanceof Error ? error.stack : undefined;
+        this.logger.error(`Error verificando ${sanitized}: ${message}`, stack);
+        throw error;
+      }
+    });
   }
 
   // Verifica una LISTA de números con pausa configurable entre cada uno.

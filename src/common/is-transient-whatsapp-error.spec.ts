@@ -13,6 +13,15 @@ describe('isTransientWhatsAppBrowserError', () => {
     expect(isTransientWhatsAppBrowserError(timeoutError)).toBe(true);
   });
 
+  it('recognizes a duplicate WhatsApp Web page binding during injection', () => {
+    const error = new Error(
+      "Failed to add page binding with name onQRChangedEvent: window['onQRChangedEvent'] already exists!",
+    );
+    error.stack = `${error.message}\n    at Client.inject (node_modules/whatsapp-web.js/src/Client.js:196:21)`;
+
+    expect(isTransientWhatsAppBrowserError(error)).toBe(true);
+  });
+
   it('does not classify errors outside WhatsApp Web initialization as transient', () => {
     const error = new Error('Waiting failed: 30000ms exceeded');
     error.stack = `${error.message}\n    at anotherOperation (src/app.ts:1:1)`;
