@@ -194,15 +194,15 @@ export class SessionManagerService implements OnModuleInit, OnModuleDestroy {
         // LocalAuth aísla las credenciales en una carpeta distinta por clientId.
         // La carpeta resultante será .wwebjs_auth/session-{sessionId}
         authStrategy,
-        webVersionCache: {
-          type: 'remote',
-          // 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1048354754-alpha.html',
-          remotePath:
-            'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1055549427-alpha.html',
-          //       // 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1048354754-alpha.html',
-        },
         puppeteer: {
           headless: true,
+          // webVersionCache: {
+          //   type: 'remote',
+          //   // 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1048354754-alpha.html',
+          //   remotePath:
+          //     'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1055549427-alpha.html',
+          //   //       // 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1048354754-alpha.html',
+          // },
           // Flags necesarios en Linux/servidores sin entorno gráfico o como root
           args: [
             '--no-sandbox',
@@ -331,9 +331,7 @@ export class SessionManagerService implements OnModuleInit, OnModuleDestroy {
           if (!settled) {
             settled = true;
             reject(
-              new Error(
-                `Disconnected durante init en ${sessionId}: ${reason}`,
-              ),
+              new Error(`Disconnected durante init en ${sessionId}: ${reason}`),
             );
           }
         })().catch((error: unknown) => {
@@ -393,9 +391,7 @@ export class SessionManagerService implements OnModuleInit, OnModuleDestroy {
 
   async getSessionDetails(
     sessionIds: string[],
-  ): Promise<
-    Map<string, { phoneNumber: string | null; name: string | null }>
-  > {
+  ): Promise<Map<string, { phoneNumber: string | null; name: string | null }>> {
     const sessions = await this.sessionRepo.find({
       where: { sessionId: In(sessionIds) },
       select: { sessionId: true, phoneNumber: true, name: true },
@@ -403,10 +399,11 @@ export class SessionManagerService implements OnModuleInit, OnModuleDestroy {
 
     return new Map(
       sessions.map(
-        ({ sessionId, phoneNumber, name }): [
-          string,
-          { phoneNumber: string | null; name: string | null },
-        ] => [
+        ({
+          sessionId,
+          phoneNumber,
+          name,
+        }): [string, { phoneNumber: string | null; name: string | null }] => [
           sessionId,
           { phoneNumber: phoneNumber ?? null, name: name ?? null },
         ],
